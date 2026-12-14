@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """B站UP主视频速览 Web 服务 - 支持登录+关注UP主+AI概括+字幕"""
 
-import json, re, hashlib, time, io, base64, os
+import json, re, hashlib, time, io, base64, os, threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, urlencode
 import requests
@@ -200,6 +200,49 @@ def _sign_params(params):
     params['w_rid'] = hashlib.md5((query + wbi['mixin_key']).encode()).hexdigest()
     return params
 
+# ── 响应缓存（规避 B站频率风控） ─────────────────────
+_CACHE = {}
+_CACHE_LOCK = threading.Lock()
+_CACHE_TTL = 600   # 正常缓存 10 分钟
+
+def _cache_get(key, allow_stale=False):
+    with _CACHE_LOCK:
+        item = _CACHE.get(key)
+    if not item:
+        return None
+    at, val = item
+    if allow_stale or (time.time() - at) < _CACHE_TTL:
+        return val
+    return None
+
+def _cache_set(key, val):
+    with _CACHE_LOCK:
+        if len(_CACHE) > 300:
+            _CACHE.clear()
+        _CACHE[key] = (time.time(), val)
+
+def _is_risk(err):
+    s = str(err)
+    return ('-352' in s) or ('风控' in s) or ('-412' in s) or ('412' in s)
+
+def _bili_signed_get(path, build_params, retries=2):
+    """WBI 签名请求 + 风控自动重试（清空 wbi 缓存后重新签名）"""
+    global _wbi_cache, _wbi_cache_time
+    last = None
+    for attempt in range(retries + 1):
+        try:
+            params = _sign_params(build_params())
+            return _bili_get(path, params)
+        except Exception as e:
+            last = e
+            if _is_risk(e) and attempt < retries:
+                _wbi_cache = None
+                _wbi_cache_time = 0
+                time.sleep(0.7 + attempt * 1.0)
+                continue
+            raise
+    raise last
+
 def compute_scores(vid_meta):
     """基于学习价值的评分 (1-10)"""
     import math
@@ -282,8 +325,9 @@ def get_subtitle(bvid):
 def _get_bilibili_ai(bvid, cid, up_mid=0):
     """调用B站自带的AI总结API"""
     try:
-        params = _sign_params({'bvid': bvid, 'cid': cid, 'up_mid': up_mid})
-        data = _bili_get('/x/web-interface/view/conclusion/get', params)
+        data = _bili_signed_get('/x/web-interface/view/conclusion/get',
+                                lambda: {'bvid': bvid, 'cid': cid, 'up_mid': up_mid},
+                                retries=1)
         d = data.get('data', {})
         if d.get('code') != 0:
             return None
@@ -405,9 +449,13 @@ def handle_api(path, query):
         order = query.get('order', ['pubdate'])[0]
         # 限制 ps 范围
         ps = max(10, min(50, ps))
+        ckey = 'v:%s:%s:%s:%s' % (mid, page, ps, order)
+        cached = _cache_get(ckey)
+        if cached:
+            return 200, cached
         try:
-            params = _sign_params({'mid': mid, 'ps': ps, 'pn': page, 'order': order})
-            data = _bili_get('/x/space/wbi/arc/search', params)
+            data = _bili_signed_get('/x/space/wbi/arc/search',
+                                    lambda: {'mid': mid, 'ps': ps, 'pn': page, 'order': order})
             vlist = data['data']['list']['vlist']
             count = data['data']['page']['count']
             videos = []
@@ -421,9 +469,16 @@ def handle_api(path, query):
                     'tname': v.get('tname',''),
                     'scores': compute_scores({'play':v.get('play',0),'length':v['length']}),
                 })
-            return 200, {'videos': videos, 'total': len(videos), 'count': count,
-                         'page': page, 'ps': ps, 'has_more': page * ps < count}
+            result = {'videos': videos, 'total': len(videos), 'count': count,
+                      'page': page, 'ps': ps, 'has_more': page * ps < count}
+            _cache_set(ckey, result)
+            return 200, result
         except Exception as e:
+            stale = _cache_get(ckey, allow_stale=True)
+            if stale:
+                s2 = dict(stale)
+                s2['stale'] = True
+                return 200, s2
             return 500, {'error': str(e)}
 
     # ---- AI概括 ----
