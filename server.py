@@ -678,6 +678,31 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans G
 
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translate(-50%,10px);background:rgba(24,25,28,.92);color:#fff;padding:9px 18px;border-radius:20px;font-size:13px;z-index:400;opacity:0;pointer-events:none;transition:all .22s;white-space:nowrap}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* 搜索结果列表 */
+.sr-head{font-size:12px;color:var(--t3);padding:2px 2px 8px}
+.sr-item{display:flex;gap:11px;align-items:center;background:var(--card);border-radius:var(--r);padding:11px;margin-bottom:8px;box-shadow:var(--sh);cursor:pointer;transition:transform .12s}
+.sr-item:active{transform:scale(.985)}
+.sr-item img{width:44px;height:44px;border-radius:50%;object-fit:cover;flex:0 0 auto;background:var(--bg)}
+.sr-info{flex:1;min-width:0}
+.sr-name{font-size:14px;font-weight:600;margin-bottom:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sr-sign{font-size:11.5px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sr-meta{font-size:11px;color:var(--t3);margin-top:3px}
+
+/* 关注筛选 */
+.ffilter{display:flex;align-items:center;gap:7px;background:var(--card);border-radius:20px;padding:0 14px;height:36px;box-shadow:var(--sh);margin-bottom:10px}
+.ffilter input{flex:1;border:none;outline:none;font-size:13px;background:transparent;min-width:0;color:var(--t1)}
+.ffilter input::placeholder{color:var(--t3)}
+.ffilter .fi{font-size:12px;opacity:.45}
+
+/* 可点击时间戳 */
+a.ts{color:var(--pink);text-decoration:none;border-bottom:1px dotted rgba(251,114,153,.5);cursor:pointer}
+a.ts:active{opacity:.55}
+.outline-ts{color:var(--pink);text-decoration:none;border-bottom:1px dotted rgba(251,114,153,.5)}
+.outline-ts:active{opacity:.55}
+
+/* 概括工具条 */
+.sum-tools{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -685,7 +710,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans G
 var _mid,_page=1,_total,_all=[],PS=30,_sort='newest';
 var POLL=null,LOGINED=false,LUID=null;
 var _subText='',_subTitle='',_subSource='';
-var _curVid='',_tab='sum',_sumHtml='',_subHtml='';
+var _curVid='',_tab='sum',_sumHtml='',_subHtml='',_sumData=null,_loaded={};
 var _subFs=14;
 try{var _sf=parseInt(localStorage.getItem('subfs'),10);if(_sf>=12&&_sf<=22)_subFs=_sf}catch(e){}
 
@@ -738,9 +763,9 @@ async function logout(){await fetch('/api/login/logout');LOGINED=false;LUID=null
 async function loadFollowings(){
 try{var r=await fetch('/api/followings?page=1');var d=await r.json();
 if(d.error||!d.users)return;
+_follows=d.users;
 var fs=document.getElementById('followSection');if(fs)fs.style.display='block';
-var fl=document.getElementById('followList');
-if(fl){var h='';d.users.forEach(function(u){h+='<div class="follow-card" onclick="navUP('+u.mid+')"><img src="'+he(u.face)+'" loading="lazy" onerror="this.style.visibility=\'hidden\'"><div class="uname">'+he(u.uname)+'</div><div class="sign">'+he((u.sign||'').slice(0,18))+'</div></div>'});fl.innerHTML=h}
+filterFollow('');
 }catch(e){}}
 function navUP(mid){location.href=location.pathname+'?up='+mid}
 function goBack(){
@@ -760,7 +785,7 @@ function renderHome(){
 document.body.innerHTML=
 '<div class="header"><span class="h-title" style="font-size:18px">📺 视频速览</span><div id="loginBar"><button class="h-login" onclick="showLogin()">扫码登录</button></div></div>'+
 '<div class="search-wrap"><div class="search-box"><div class="sb-in"><span class="ico">🔍</span><input type="text" id="searchInput" placeholder="搜索 UP 主名字" autocomplete="off" onkeydown="if(event.key===\'Enter\')doSearch()"></div><button class="sb-go" onclick="doSearch()">搜索</button></div></div>'+
-'<div class="sec" id="followSection" style="display:none"><div class="sec-head"><h3>⭐ 我关注的 UP 主</h3></div><div class="follow-grid" id="followList"></div></div>'+
+'<div class="sec" id="followSection" style="display:none"><div class="sec-head"><h3>⭐ 我关注的 UP 主</h3></div><div class="ffilter"><span class="fi">🔎</span><input type="text" id="followFilter" placeholder="筛选关注的 UP 主…" oninput="filterFollow(this.value)"></div><div class="follow-grid" id="followList"></div></div>'+
 '<div class="content" id="list" style="padding-top:8px"><div class="empty"><div class="ico">📺</div><div class="t">登录后可查看关注的 UP 主</div><div class="s">或直接搜索任意 UP 主名字</div></div></div>'+
 '<div class="modal" id="loginModal"><div class="modal-box"><h3>扫码登录 B站</h3><p class="tip">请用 B站 APP 扫描</p><img class="qr" id="qrImage" src="" alt="QR"><p class="tip" id="qrStatus">等待扫码…</p><button class="close-btn" onclick="closeLogin()">取消</button></div></div>';
 window.doSearch=function(){
@@ -768,10 +793,33 @@ var name=document.getElementById('searchInput').value.trim();if(!name)return;
 var lst=document.getElementById('list');lst.innerHTML='<div class="loading"><div class="spinner"></div>搜索中…</div>';
 fetch('/api/search_up?name='+encodeURIComponent(name)).then(function(r){return r.json()}).then(function(d){
 if(!d.results||!d.results.length){lst.innerHTML='<div class="empty"><div class="ico">🔍</div><div class="t">没有找到「'+he(name)+'」</div><div class="s">换个名字试试</div></div>';return}
-navUP(d.results[0].mid);
+if(d.results.length===1){navUP(d.results[0].mid);return}
+var rs=d.results.slice(0,20);
+var h='<div class="sr-head">找到 '+d.results.length+' 位 UP 主，点击查看视频</div>';
+rs.forEach(function(u){
+h+='<div class="sr-item" onclick="navUP('+u.mid+')">'+
+'<img src="'+he(u.face)+'" loading="lazy" onerror="this.style.visibility=\'hidden\'">'+
+'<div class="sr-info"><div class="sr-name">'+he(u.uname)+'</div>'+
+'<div class="sr-sign">'+he(u.sign||'这个人很神秘')+'</div>'+
+'<div class="sr-meta">'+fmt(u.fans)+' 粉丝 · '+fmt(u.videos)+' 个视频</div></div></div>';
+});
+lst.innerHTML=h;
 }).catch(function(){lst.innerHTML='<div class="error">搜索失败<small>网络异常，请重试</small></div>'});
 };
 checkLogin();
+}
+var _follows=[];
+function filterFollow(kw){
+kw=(kw||'').trim().toLowerCase();
+var fl=document.getElementById('followList');if(!fl)return;
+var list=_follows;
+if(kw)list=_follows.filter(function(u){return (u.uname||'').toLowerCase().indexOf(kw)>=0});
+if(!list.length){fl.innerHTML='<div class="empty" style="grid-column:1/-1;padding:30px 0"><div class="t">没有匹配的 UP 主</div></div>';return}
+var h='';
+list.forEach(function(u){
+h+='<div class="follow-card" onclick="navUP('+u.mid+')"><img src="'+he(u.face)+'" loading="lazy" onerror="this.style.visibility=\'hidden\'"><div class="uname">'+he(u.uname)+'</div><div class="sign">'+he((u.sign||'').slice(0,18))+'</div></div>';
+});
+fl.innerHTML=h;
 }
 
 function renderUPPage(mid){
@@ -862,20 +910,21 @@ _all=v;renderCards(v);
 }
 
 function renderVideoPage(bvid,title){
-_subText='';_subTitle=title||'';_subSource='';_curVid=bvid;_tab='sum';_sumHtml='';_subHtml='';
+_subText='';_subTitle=title||'';_subSource='';_curVid=bvid;_tab='sum';_sumHtml='';_subHtml='';_sumData=null;_loaded={};
 document.body.innerHTML='<div class="header"><button class="h-btn" onclick="goBack()">←</button><span class="h-title">'+he(title||'视频详情')+'</span></div>'+
 '<div class="tabs"><div class="tab on" id="tabSum" onclick="switchTab(\'sum\')">🤖 AI 概括</div><div class="tab" id="tabSub" onclick="switchTab(\'sub\')">📜 字幕文字版</div></div>'+
 '<div class="panel" id="panel"><div class="loading"><div class="spinner"></div>加载中…</div></div>'+
 '<div style="height:86px"></div>'+
 '<div class="bottom-bar"><button class="play-btn" onclick="window.open(\'https://www.bilibili.com/video/'+he(bvid)+'\',\'_blank\')">▶️ 在 B站 播放</button></div>';
 loadSummary(bvid);
-loadSub(bvid);
 }
 function switchTab(t){
 _tab=t;
 var a=document.getElementById('tabSum'),b=document.getElementById('tabSub');
 if(a)a.classList.toggle('on',t==='sum');
 if(b)b.classList.toggle('on',t==='sub');
+if(t==='sub'&&!_loaded.sub){loadSub(_curVid)}
+if(t==='sum'&&!_loaded.sum&&!_sumHtml){loadSummary(_curVid)}
 renderPanel();
 }
 function renderPanel(){
@@ -887,16 +936,20 @@ p.innerHTML=_subHtml||'<div class="loading"><div class="spinner"></div>获取字
 var b=document.getElementById('subBody');if(b)b.style.fontSize=_subFs+'px';
 }
 }
+function tsSec(ts){var p=String(ts||'').split(':');if(p.length<2)return 0;return (parseInt(p[0],10)||0)*60+(parseInt(p[1],10)||0)}
+function vUrl(sec){return 'https://www.bilibili.com/video/'+_curVid+'?t='+sec}
 async function loadSummary(bvid){
+_loaded.sum=true;
 try{
 var r=await fetch('/api/summarize?bvid='+bvid);var d=await r.json();
-var h='';
+_sumData=d;
+var h='<div class="sum-tools"><button class="tool-btn" onclick="copySummary()">📋 复制</button><button class="tool-btn primary" onclick="exportSummaryMd()" style="margin-left:auto">⬇️ MD</button></div>';
 if(d.category)h+='<span class="sum-cat">'+he(d.category)+'</span>';
 if(d.summary)h+='<div class="sum-text">'+he(d.summary)+'</div>';
 if(d.outline&&d.outline.length){
 h+='<div>';
 d.outline.forEach(function(o){
-h+='<div class="outline-item"><div class="outline-title"><span class="ts">'+fmtTs(o.timestamp)+'</span><span>'+he(o.title||'')+'</span></div>';
+h+='<div class="outline-item"><div class="outline-title"><a class="outline-ts" href="'+vUrl(o.timestamp||0)+'" target="_blank" rel="noopener">'+fmtTs(o.timestamp||0)+'</a><span>'+he(o.title||'')+'</span></div>';
 if(o.points&&o.points.length){h+='<ul class="outline-points">';o.points.forEach(function(pt){h+='<li>'+he(pt.text)+'</li>'});h+='</ul>'}
 h+='</div>';
 });
@@ -910,6 +963,7 @@ if(_tab==='sum')renderPanel();
 }
 }
 async function loadSub(bvid){
+_loaded.sub=true;
 try{
 var r=await fetch('/api/subtitle?bvid='+bvid);var d=await r.json();
 if(d.text&&d.text.length>20){
@@ -937,7 +991,7 @@ var body='';
 if(source==='bilibili_ai'){
 lines.forEach(function(l){
 var m=l.match(/^\[(\d{1,2}:\d{2})\]\s*(.*)$/);
-if(m){body+='<div class="sub-line"><span class="ts">'+m[1]+'</span><span class="tx">'+he(m[2])+'</span></div>';}
+if(m){body+='<div class="sub-line"><a class="ts" href="'+vUrl(tsSec(m[1]))+'" target="_blank" rel="noopener">'+m[1]+'</a><span class="tx">'+he(m[2])+'</span></div>';}
 else if(l.trim()){body+='<div class="sub-line"><span class="tx">'+he(l)+'</span></div>';}
 });
 }else{
@@ -961,17 +1015,7 @@ toast('字号 '+_subFs+'px');
 }
 function copySub(){
 if(!_subText){toast('暂无字幕');return}
-var ok=function(){toast('已复制 '+_subText.length+' 字')};
-var fb=function(){
-var ta=document.createElement('textarea');ta.value=_subText;
-ta.style.cssText='position:fixed;left:-9999px;top:0';
-document.body.appendChild(ta);ta.select();
-try{document.execCommand('copy');ok()}catch(e){toast('复制失败')}
-ta.remove();
-};
-if(navigator.clipboard&&navigator.clipboard.writeText){
-navigator.clipboard.writeText(_subText).then(ok).catch(fb);
-}else{fb()}
+copyText(_subText,'已复制 '+_subText.length+' 字');
 }
 function dlFile(content,name,mime){
 var blob=new Blob(['\ufeff'+content],{type:mime+';charset=utf-8'});
@@ -1008,6 +1052,56 @@ if(l.trim())md+=l+'\n';
 }
 dlFile(md,safeName()+'.md','text/markdown');
 toast('已导出 Markdown');
+}
+function copyText(text,okMsg){
+if(!text){toast('暂无可复制内容');return}
+var ok=function(){toast(okMsg||'已复制')};
+var fb=function(){
+var ta=document.createElement('textarea');ta.value=text;
+ta.style.cssText='position:fixed;left:-9999px;top:0';
+document.body.appendChild(ta);ta.select();
+try{document.execCommand('copy');ok()}catch(e){toast('复制失败')}
+ta.remove();
+};
+if(navigator.clipboard&&navigator.clipboard.writeText){
+navigator.clipboard.writeText(text).then(ok).catch(fb);
+}else{fb()}
+}
+function sumToText(){
+if(!_sumData)return '';
+var d=_sumData;var out='';
+if(d.category)out+='【'+d.category+'】\n';
+if(d.summary)out+=d.summary+'\n\n';
+if(d.outline&&d.outline.length){
+d.outline.forEach(function(o){
+out+='['+fmtTs(o.timestamp||0)+'] '+(o.title||'')+'\n';
+if(o.points&&o.points.length)o.points.forEach(function(pt){out+='  · '+(pt.text||'')+'\n'});
+});
+}
+return out.trim();
+}
+function copySummary(){
+if(!_sumData){toast('暂无概括');return}
+copyText(sumToText(),'已复制概括');
+}
+function exportSummaryMd(){
+if(!_sumData){toast('暂无概括');return}
+var d=_sumData;
+var md='# '+(_subTitle||'视频')+'\n\n';
+if(d.category)md+='> 分类：'+d.category+'\n\n';
+if(d.summary)md+=d.summary+'\n\n';
+if(d.outline&&d.outline.length){
+md+='## 内容提纲\n\n';
+d.outline.forEach(function(o){
+md+='### ['+fmtTs(o.timestamp||0)+'] '+(o.title||'')+'\n\n';
+if(o.points&&o.points.length){
+o.points.forEach(function(pt){md+='- '+(pt.text||'')+'\n'});
+md+='\n';
+}
+});
+}
+dlFile(md,safeName()+'_概括.md','text/markdown');
+toast('已导出概括 MD');
 }
 </script>
 </body>
