@@ -661,7 +661,7 @@ def handle_api(path, query):
                 _cache_set(ck, summary)
                 return 200, summary
 
-            # 3) LLM 不可用/失败 → 用视频简介兜底，至少不说“暂无”
+            # 3) LLM 不可用/失败 → 用视频简介兜底，至少不说“暂无”（不缓存，便于恢复后重试）
             desc = (vid.get('desc', '') or '').strip()
             res = {
                 'source': 'desc',
@@ -669,7 +669,6 @@ def handle_api(path, query):
                 'category': vid.get('tname', ''),
                 'recommendation': '可选',
             }
-            _cache_set(ck, res)
             return 200, res
         except Exception as e:
             return 500, {'error': str(e)}
@@ -724,7 +723,6 @@ def handle_api(path, query):
                     'insufficient': False,
                     'subtitles': [{'lan': 'zh', 'lan_doc': '视频简介'}],
                 }
-                _cache_set(ck, res)
                 return 200, res
             return 200, {'text': '', 'insufficient': True, 'subtitles': [], 'source': 'none'}
         except Exception as e:
