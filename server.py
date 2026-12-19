@@ -22,8 +22,8 @@ PORT = int(os.environ.get('PORT', 3457))
 
 # ── 环境变量 / 配置 ──────────────────────────────────
 LLM_API_KEY = os.environ.get('LLM_API_KEY', '')
-LLM_API_BASE = os.environ.get('LLM_API_BASE', 'https://api.openai.com/v1')
-LLM_MODEL = os.environ.get('LLM_MODEL', 'gpt-4o-mini')
+LLM_API_BASE = os.environ.get('LLM_API_BASE', 'https://api.deepseek.com/v1')
+LLM_MODEL = os.environ.get('LLM_MODEL', 'deepseek-chat')
 
 MIXIN_KEY_ENC_TAB = [
     46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,
@@ -480,6 +480,7 @@ def handle_api(path, query):
             'login': bool(_login_info),
             'uname': (_login_info or {}).get('uname', ''),
             'llm': bool(LLM_API_KEY),
+            'llm_base': LLM_API_BASE,
             'llm_model': LLM_MODEL,
             'github_persist': bool(_GITHUB_TOKEN),
             'cache_size': len(_CACHE),
