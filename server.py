@@ -273,57 +273,157 @@ def _bili_get(path, params=None):
         raise Exception(f"B站API错误({data.get('code')}): {data.get('message','unknown')}")
     return data
 
-# ── LLM 概括 ────────────────────────────────────────
-def summarize_video(vid):
-    """调用LLM对视频进行概括"""
-    if not LLM_API_KEY:
-        return {'topic': vid.get('title',''), 'summary': '未配置AI Key，请在服务器环境变量设置 LLM_API_KEY', 'recommendation': '可选', 'category': '未知'}
+def _get_view(bvid):
+    """获取视频基础信息：带缓存 + 风控重试"""
+    ck = 'view:' + bvid
+    cached = _cache_get(ck)
+    if cached:
+        return cached
+    data = None
     try:
-        prompt = f"""对以下B站视频进行简短概括（30-60字）并给出推荐度：
+        data = _bili_signed_get('/x/web-interface/view', lambda: {'bvid': bvid}, retries=1)
+    except Exception:
+        data = _bili_get('/x/web-interface/view', {'bvid': bvid})
+    if data.get('code') == 0 and data.get('data'):
+        _cache_set(ck, data)
+    return data
 
-标题：{vid.get('title','')}
-简介：{(vid.get('description','') or vid.get('desc',''))[:300]}
-时长：{vid.get('length','')}
-
-请用JSON输出：{{"topic":"一句话主题","summary":"30-60字概括","category":"分类标签","recommendation":"强烈推荐/推荐/可选/可跳过"}}"""
-        r = requests.post(f"{LLM_API_BASE}/chat/completions", headers={"Authorization": f"Bearer {LLM_API_KEY}"}, json={"model": LLM_MODEL, "messages": [{"role":"user","content":prompt}], "temperature":0.3, "max_tokens":200}, timeout=20)
+# ── LLM 工具 ────────────────────────────────────────
+def _llm_chat(prompt, max_tokens=500, temperature=0.4, timeout=30):
+    """通用 LLM 调用；无 Key 或失败返回 None"""
+    if not LLM_API_KEY:
+        return None
+    try:
+        r = requests.post(f"{LLM_API_BASE}/chat/completions",
+                          headers={"Authorization": f"Bearer {LLM_API_KEY}"},
+                          json={"model": LLM_MODEL,
+                                "messages": [{"role": "user", "content": prompt}],
+                                "temperature": temperature,
+                                "max_tokens": max_tokens},
+                          timeout=timeout)
         d = r.json()
         txt = d['choices'][0]['message']['content'].strip()
-        if '```json' in txt:
-            txt = txt.split('```json')[1].split('```')[0]
-        elif '```' in txt:
-            txt = txt.split('```')[1].split('```')[0]
-        return json.loads(txt)
+        return txt or None
     except Exception as e:
-        return {'topic': vid.get('title',''), 'summary': f'AI概括失败: {str(e)[:50]}', 'recommendation': '可选', 'category': '未知'}
+        print(f'[WARN] LLM 调用失败: {str(e)[:120]}')
+        return None
+
+def _extract_json(txt):
+    """从 LLM 输出里尽量抠出 JSON 对象"""
+    if not txt:
+        return None
+    candidates = [txt]
+    if '```json' in txt:
+        candidates.insert(0, txt.split('```json')[1].split('```')[0])
+    elif '```' in txt:
+        candidates.insert(0, txt.split('```')[1].split('```')[0])
+    m = re.search(r'\{[\s\S]*\}', txt)
+    if m:
+        candidates.append(m.group(0))
+    for c in candidates:
+        try:
+            v = json.loads(c.strip())
+            if isinstance(v, dict):
+                return v
+        except Exception:
+            pass
+    return None
+
+# ── LLM 概括 ────────────────────────────────────────
+def summarize_video(vid):
+    """调用LLM对视频进行概括；失败返回 None（由调用方兜底）"""
+    title = vid.get('title', '') or ''
+    desc = (vid.get('description', '') or vid.get('desc', '') or '').strip()
+    tags = vid.get('tags') or []
+    if tags and isinstance(tags[0], dict):
+        tags = [t.get('tag_name', '') for t in tags]
+    sub = (vid.get('subtitle', '') or '').strip()
+
+    lines = []
+    lines.append('标题：' + title)
+    if desc:
+        lines.append('简介：' + desc[:300])
+    if vid.get('tname'):
+        lines.append('分区：' + str(vid.get('tname')))
+    if tags:
+        lines.append('标签：' + '、'.join([t for t in tags if t][:10]))
+    if vid.get('length'):
+        lines.append('时长：' + str(vid.get('length')))
+    if sub:
+        lines.append('字幕节选（前 2500 字）：\n' + sub[:2500])
+
+    prompt = ('对以下B站视频做总结，并根据内容判断观看推荐度。\n\n'
+              + '\n'.join(lines)
+              + '\n\n请只输出 JSON：{"topic":"一句话主题","summary":"60-120字概括","category":"分类标签","recommendation":"强烈推荐/推荐/可选/可跳过"}')
+
+    txt = _llm_chat(prompt, max_tokens=500, temperature=0.3, timeout=35)
+    if not txt:
+        return None
+    obj = _extract_json(txt)
+    if isinstance(obj, dict) and obj.get('summary'):
+        return obj
+    # 不是 JSON —— 直接把文本当概括，不丢弃
+    clean = re.sub(r'^[\s\S]*?\{', '{', txt)  # 去掉 JSON 前缀垃圾
+    return {'topic': title, 'summary': clean[:300], 'category': vid.get('tname', '') or '未知',
+            'recommendation': '可选'}
+
+def generate_text_version(vid):
+    """视频没有官方字幕时，用 LLM 根据标题/简介生成文字版（非原字幕）"""
+    title = vid.get('title', '') or ''
+    desc = (vid.get('desc', '') or '').strip()
+    dur = int(vid.get('duration') or 0)
+    mins = max(1, int(round(dur / 60.0))) if dur else 5
+    target = min(600, max(200, mins * 40))
+    prompt = (f'这个B站视频没有字幕。请根据标题和简介，写一段约 {target} 字的「视频内容文字版」，帮助读者快速了解视频讲了什么。\n\n'
+              f'标题：{title}\n'
+              f'分区：{vid.get("tname", "")}\n'
+              f'时长：约 {mins} 分钟\n'
+              f'简介：{desc[:400] or "（无）"}\n\n'
+              '要求：\n'
+              '1. 用自然口语，分 3-5 段，可带小标题；\n'
+              '2. 根据标题简介合理推断，不要编造具体数据或引用；\n'
+              '3. 第一行写「（AI 生成文字版：该视频无官方字幕，以下内容根据标题与简介生成）」；\n'
+              '4. 直接输出正文，不要额外解释。')
+    txt = _llm_chat(prompt, max_tokens=900, temperature=0.5, timeout=40)
+    return txt or ''
 
 # ── 字幕获取 ────────────────────────────────────────
-def get_subtitle(bvid):
-    """获取B站视频字幕"""
+def get_subtitle(bvid, cid=None):
+    """获取B站视频 CC 字幕"""
     try:
         # 1. 获取视频信息（cid）
-        info = _bili_get('/x/web-interface/view', {'bvid': bvid})
-        cid = info['data']['cid']
+        if not cid:
+            info = _get_view(bvid)
+            cid = info['data']['cid']
         # 2. 获取播放器信息（字幕列表）
         player = _bili_get('/x/player/v2', {'bvid': bvid, 'cid': cid})
         subs = player.get('data', {}).get('subtitle', {}).get('subtitles', [])
         if not subs:
             return {'subtitles': [], 'text': '该视频没有字幕'}
-        # 3. 获取第一个字幕
-        sub_url = _fix_url(subs[0]['subtitle_url'])
+        # 3. 取第一条（优先中文）
+        pick = subs[0]
+        for s in subs:
+            if str(s.get('lan', '')).startswith('zh') or str(s.get('lan', '')).startswith('ai-zh'):
+                pick = s
+                break
+        sub_url = _fix_url(pick['subtitle_url'])
         sub_resp = requests.get(sub_url, timeout=15)
         sub_data = sub_resp.json()
         body = sub_data.get('body', [])
         text = '\n'.join([f"{i+1}. {item['content']}" for i, item in enumerate(body[:5000])])
         if len(body) > 5000:
             text += f'\n...（共{len(body)}句，省略剩余）'
-        return {'subtitles': [{'lan': subs[0].get('lan',''), 'lan_doc': subs[0].get('lan_doc','')}], 'text': text}
+        return {'source': 'cc', 'subtitles': [{'lan': pick.get('lan',''), 'lan_doc': pick.get('lan_doc','')}], 'text': text}
     except Exception as e:
         return {'subtitles': [], 'text': f'获取字幕失败: {str(e)}'}
 
 # ── B站 AI 总结 ─────────────────────────────────────
 def _get_bilibili_ai(bvid, cid, up_mid=0):
-    """调用B站自带的AI总结API"""
+    """调用B站自带的AI总结API（结果缓存，避免重复请求）"""
+    ck = 'bai:' + bvid
+    cached = _cache_get(ck)
+    if cached is not None:
+        return cached
     try:
         data = _bili_signed_get('/x/web-interface/view/conclusion/get',
                                 lambda: {'bvid': bvid, 'cid': cid, 'up_mid': up_mid},
@@ -342,7 +442,7 @@ def _get_bilibili_ai(bvid, cid, up_mid=0):
                 f"[{int(p['start_timestamp'])//60:02d}:{int(p['start_timestamp'])%60:02d}] {p['content']}"
                 for p in parts[:2000]
             ])
-        return {
+        res = {
             'summary': summary,
             'outline': [{'title': o.get('title',''), 'timestamp': o.get('timestamp',0),
                          'points': [{'ts': p.get('timestamp',0), 'text': p.get('content','')} for p in o.get('part_outline',[])]}
@@ -351,6 +451,10 @@ def _get_bilibili_ai(bvid, cid, up_mid=0):
             'has_summary': bool(summary),
             'has_subtitle': bool(subtitle_text),
         }
+        # 有内容才缓存；空结果（风控/无总结）也缓存 2 分钟，避免短时间重复打接口
+        if res['has_summary'] or res['has_subtitle']:
+            _cache_set(ck, res)
+        return res
     except:
         return None
 
@@ -486,29 +590,63 @@ def handle_api(path, query):
         bvid = query.get('bvid', [''])[0]
         if not bvid:
             return 400, {'error': '缺少 bvid'}
+        ck = 'sum:' + bvid
+        cached = _cache_get(ck)
+        if cached:
+            return 200, cached
         try:
-            info = _bili_get('/x/web-interface/view', {'bvid': bvid})
+            info = _get_view(bvid)
             vid = info['data']
             cid = vid['cid']
             up_mid = vid.get('owner', {}).get('mid', 0)
-            # 优先使用B站自带AI总结
+            # 1) B站自带AI总结（仅当确实有 summary 才用）
             bili_ai = _get_bilibili_ai(bvid, cid, up_mid)
-            if bili_ai and (bili_ai['has_summary'] or bili_ai['has_subtitle']):
-                return 200, {
+            if bili_ai and bili_ai['has_summary']:
+                res = {
                     'source': 'bilibili_ai',
-                    'summary': bili_ai['summary'] or vid.get('title', ''),
+                    'summary': bili_ai['summary'],
                     'outline': bili_ai['outline'],
                     'category': vid.get('tname', ''),
                 }
-            # 回退：LLM概括
+                _cache_set(ck, res)
+                return 200, res
+
+            # 2) 收集可用文本（AI字幕 / CC字幕），交给 LLM 概括
+            sub_text = ''
+            if bili_ai and bili_ai.get('has_subtitle'):
+                sub_text = bili_ai['subtitle_text']
+            if not sub_text:
+                try:
+                    cc = get_subtitle(bvid, cid)
+                    if cc.get('subtitles') and cc.get('text'):
+                        sub_text = cc['text']
+                except Exception:
+                    pass
+
             vid_data = {
-                'title': vid['title'], 'desc': vid.get('desc',''),
-                'length': vid['duration'],
-                'tname': vid.get('tname',''), 'tags': [t['tag_name'] for t in vid.get('tags',[])][:10]
+                'title': vid.get('title', ''),
+                'desc': vid.get('desc', ''),
+                'description': vid.get('desc', ''),
+                'length': vid.get('duration', ''),
+                'tname': vid.get('tname', ''),
+                'subtitle': sub_text,
             }
             summary = summarize_video(vid_data)
-            summary['source'] = 'llm'
-            return 200, summary
+            if summary:
+                summary['source'] = 'llm'
+                _cache_set(ck, summary)
+                return 200, summary
+
+            # 3) LLM 不可用/失败 → 用视频简介兜底，至少不说“暂无”
+            desc = (vid.get('desc', '') or '').strip()
+            res = {
+                'source': 'desc',
+                'summary': (desc[:200] if desc else '该视频暂无 AI 概括（未获取到 B站总结，AI 服务暂不可用）'),
+                'category': vid.get('tname', ''),
+                'recommendation': '可选',
+            }
+            _cache_set(ck, res)
+            return 200, res
         except Exception as e:
             return 500, {'error': str(e)}
 
@@ -517,21 +655,54 @@ def handle_api(path, query):
         bvid = query.get('bvid', [''])[0]
         if not bvid:
             return 400, {'error': '缺少 bvid'}
+        ck = 'sub:' + bvid
+        cached = _cache_get(ck)
+        if cached:
+            return 200, cached
         try:
-            info = _bili_get('/x/web-interface/view', {'bvid': bvid})
-            cid = info['data']['cid']
-            up_mid = info['data'].get('owner', {}).get('mid', 0)
-            # 优先使用B站AI字幕
+            info = _get_view(bvid)
+            vid = info['data']
+            cid = vid['cid']
+            up_mid = vid.get('owner', {}).get('mid', 0)
+            # 1) B站AI字幕
             bili_ai = _get_bilibili_ai(bvid, cid, up_mid)
             if bili_ai and bili_ai['has_subtitle']:
-                return 200, {
+                res = {
                     'source': 'bilibili_ai',
                     'text': bili_ai['subtitle_text'],
-                    'insufficient': False, 'subtitles': [{'lan': 'zh', 'lan_doc': 'AI字幕'}],
+                    'insufficient': False,
+                    'subtitles': [{'lan': 'zh', 'lan_doc': 'AI字幕'}],
                 }
-            # 回退：CC字幕
-            result = get_subtitle(bvid)
-            return 200, result
+                _cache_set(ck, res)
+                return 200, res
+            # 2) CC字幕
+            result = get_subtitle(bvid, cid)
+            if result.get('subtitles') and result.get('text'):
+                _cache_set(ck, result)
+                return 200, result
+            # 3) 都没有 → LLM 生成「AI 文字版」
+            ai_text = generate_text_version(vid)
+            if ai_text:
+                res = {
+                    'source': 'llm',
+                    'text': ai_text,
+                    'insufficient': False,
+                    'subtitles': [{'lan': 'zh', 'lan_doc': 'AI 文字版'}],
+                }
+                _cache_set(ck, res)
+                return 200, res
+            # 4) 连 LLM 都没有 → 返回简介作为最低限度参考
+            desc = (vid.get('desc', '') or '').strip()
+            if desc:
+                res = {
+                    'source': 'desc',
+                    'text': '该视频没有官方字幕（CC/AI 字幕均无），也没有生成 AI 文字版。\n\n—— 视频简介 ——\n' + desc,
+                    'insufficient': False,
+                    'subtitles': [{'lan': 'zh', 'lan_doc': '视频简介'}],
+                }
+                _cache_set(ck, res)
+                return 200, res
+            return 200, {'text': '', 'insufficient': True, 'subtitles': [], 'source': 'none'}
         except Exception as e:
             return 200, {'text': '', 'insufficient': True, 'subtitles': [], 'error': str(e)}
 
@@ -644,6 +815,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans G
 .panel{background:var(--card);margin:0 12px;padding:16px;border-radius:0 0 var(--r) var(--r);box-shadow:var(--sh);min-height:220px}
 
 .sum-cat{display:inline-block;font-size:11px;padding:2px 9px;border-radius:10px;background:var(--pink-l);color:var(--pink-d);margin-bottom:10px;font-weight:500}
+.src-tag{display:inline-block;font-size:11px;padding:2px 9px;border-radius:10px;margin-bottom:10px;font-weight:500;background:var(--blue-l);color:#0a7ea8}
+.src-tag.warn{background:#fff4e5;color:#b26a00}
+.sum-tags{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.sum-tags>*{margin-bottom:0}
+.src-note{font-size:11.5px;color:var(--t3);background:#fffaf2;border:1px solid #ffe6c7;border-radius:8px;padding:7px 10px;margin-bottom:10px;line-height:1.5}
 .sum-text{font-size:14px;line-height:1.8;margin-bottom:14px}
 .outline-item{margin-bottom:12px;padding-left:12px;border-left:2.5px solid var(--blue-l)}
 .outline-title{font-weight:600;color:var(--blue);font-size:13px;margin-bottom:4px;display:flex;gap:6px;align-items:baseline}
@@ -944,7 +1120,16 @@ try{
 var r=await fetch('/api/summarize?bvid='+bvid);var d=await r.json();
 _sumData=d;
 var h='<div class="sum-tools"><button class="tool-btn" onclick="copySummary()">📋 复制</button><button class="tool-btn primary" onclick="exportSummaryMd()" style="margin-left:auto">⬇️ MD</button></div>';
+if(d.category||d.source||d.recommendation){
+h+='<div class="sum-tags">';
 if(d.category)h+='<span class="sum-cat">'+he(d.category)+'</span>';
+if(d.recommendation)h+='<span class="src-tag warn">'+he(d.recommendation)+'</span>';
+if(d.source==='bilibili_ai')h+='<span class="src-tag">B站 AI 总结</span>';
+else if(d.source==='llm')h+='<span class="src-tag">AI 概括</span>';
+else if(d.source==='desc')h+='<span class="src-tag warn">仅视频简介</span>';
+h+='</div>';
+}
+if(d.source==='desc')h+='<div class="src-note">没有 B站 AI 总结，也暂时无法调用 AI 概括，以下为视频简介原文。</div>';
 if(d.summary)h+='<div class="sum-text">'+he(d.summary)+'</div>';
 if(d.outline&&d.outline.length){
 h+='<div>';
@@ -955,7 +1140,7 @@ h+='</div>';
 });
 h+='</div>';
 }
-_sumHtml=h||'<div class="empty"><div class="ico">🤖</div><div class="t">暂无 AI 概括</div><div class="s">该视频可能还没有 B站 AI 总结</div></div>';
+_sumHtml=h;
 if(_tab==='sum')renderPanel();
 }catch(e){
 _sumHtml='<div class="error">AI 概括获取失败<small>'+he(e.message)+'</small></div>';
@@ -986,6 +1171,8 @@ var h='<div class="sub-tools">'+
 '<button class="tool-btn primary" onclick="exportSub()" style="margin-left:auto">⬇️ TXT</button>'+
 '<button class="tool-btn blue" onclick="exportMd()">⬇️ MD</button>'+
 '</div>';
+if(source==='llm')h+='<div class="src-note">该视频没有官方字幕（CC / AI 字幕均无），以下内容由 AI 根据标题与简介生成，非视频原文字幕。</div>';
+else if(source==='desc')h+='<div class="src-note">该视频没有官方字幕，以下为视频简介原文。</div>';
 var lines=text.split('\n');
 var body='';
 if(source==='bilibili_ai'){
@@ -1045,7 +1232,9 @@ if(m){md+='- **'+m[1]+'** '+m[2]+'\n';}
 else if(l.trim()){md+='- '+l.trim()+'\n';}
 });
 }else{
-md+='> 来源：CC 字幕\n\n';
+if(_subSource==='llm')md+='> 来源：AI 生成文字版（无官方字幕，根据标题简介生成）\n\n';
+else if(_subSource==='desc')md+='> 来源：视频简介（无官方字幕）\n\n';
+else md+='> 来源：CC 字幕\n\n';
 lines.forEach(function(l){
 if(l.trim())md+=l+'\n';
 });
