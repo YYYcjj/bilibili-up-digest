@@ -62,9 +62,21 @@ def _save_login_state():
     except Exception as e:
         print(f'[WARN] 保存登录状态失败: {e}')
 
-def _save_to_github():
-    """上传登录状态到 GitHub（持久化）"""
+def _repo_is_private():
+    """确认仓库私有，避免把登录 Cookie 传到公开仓库"""
     try:
+        r = requests.get(f'https://api.github.com/repos/{_GITHUB_REPO}',
+                         headers={'Authorization': f'Bearer {_GITHUB_TOKEN}'}, timeout=10)
+        return bool(r.json().get('private'))
+    except Exception:
+        return False
+
+def _save_to_github():
+    """上传登录状态到 GitHub（仅私有仓库，持久化）"""
+    try:
+        if not _repo_is_private():
+            print('[WARN] 仓库是公开的，拒绝上传登录 Cookie（请把仓库设为私有）')
+            return
         with open(_LOGIN_STATE_FILE) as f:
             content = f.read()
         b64 = base64.b64encode(content.encode()).decode()
@@ -461,6 +473,17 @@ def _get_bilibili_ai(bvid, cid, up_mid=0):
 # ── API 处理 ────────────────────────────────────────
 def handle_api(path, query):
     global _login_session, _login_info
+
+    # ---- 状态诊断（只返回布尔/模型名，不含密钥） ----
+    if path == '/api/status':
+        return 200, {
+            'login': bool(_login_info),
+            'uname': (_login_info or {}).get('uname', ''),
+            'llm': bool(LLM_API_KEY),
+            'llm_model': LLM_MODEL,
+            'github_persist': bool(_GITHUB_TOKEN),
+            'cache_size': len(_CACHE),
+        }
 
     # ---- 登录 ----
     if path == '/api/login/generate':
