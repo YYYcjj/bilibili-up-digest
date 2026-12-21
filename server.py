@@ -724,7 +724,7 @@ def handle_api(path, query):
             if result.get('subtitles') and result.get('text'):
                 _cache_set(ck, result)
                 return 200, result
-            # 3) 都没有 → LLM 生成「AI 文字版」
+            # 3) 都没有 → LLM 生成「AI 文字版」（不缓存，便于登录后恢复真字幕）
             ai_text = generate_text_version(vid)
             if ai_text:
                 res = {
@@ -733,7 +733,6 @@ def handle_api(path, query):
                     'insufficient': False,
                     'subtitles': [{'lan': 'zh', 'lan_doc': 'AI 文字版'}],
                 }
-                _cache_set(ck, res)
                 return 200, res
             # 4) 连 LLM 都没有 → 返回简介作为最低限度参考
             desc = (vid.get('desc', '') or '').strip()
