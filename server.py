@@ -400,24 +400,45 @@ def generate_text_version(vid):
     return txt or ''
 
 # ── 字幕获取 ────────────────────────────────────────
-def get_subtitle(bvid, cid=None):
-    """获取B站视频 CC 字幕"""
+def _pick_subtitle(subs):
+    """从字幕列表中选一条可用的；过滤风控伪造的单条 ai-* 字幕"""
+    if not subs:
+        return None
+    # 实测：B站风控时会返回单条 ai-zh（内容是别的视频/随机），无 urls 也不全
+    if len(subs) == 1 and str(subs[0].get('lan', '')).startswith('ai-'):
+        return None
+    has_url = [s for s in subs if s.get('subtitle_url')]
+    if not has_url:
+        return None
+    for s in has_url:
+        lan = str(s.get('lan', ''))
+        if lan.startswith('zh') or lan.startswith('ai-zh'):
+            return s
+    return has_url[0]
+
+def get_subtitle(bvid, cid=None, attempts=4):
+    """获取B站视频 CC 字幕（带伪造数据重试）"""
     try:
         # 1. 获取视频信息（cid）
         if not cid:
             info = _get_view(bvid)
             cid = info['data']['cid']
-        # 2. 获取播放器信息（字幕列表）
-        player = _bili_get('/x/player/v2', {'bvid': bvid, 'cid': cid})
-        subs = player.get('data', {}).get('subtitle', {}).get('subtitles', [])
-        if not subs:
-            return {'subtitles': [], 'text': '该视频没有字幕'}
-        # 3. 取第一条（优先中文）
-        pick = subs[0]
-        for s in subs:
-            if str(s.get('lan', '')).startswith('zh') or str(s.get('lan', '')).startswith('ai-zh'):
-                pick = s
+        # 2. 获取播放器信息（字幕列表），风控假数据时重试
+        pick = None
+        subs = []
+        for i in range(attempts):
+            player = _bili_get('/x/player/v2', {'bvid': bvid, 'cid': cid})
+            subs = player.get('data', {}).get('subtitle', {}).get('subtitles', [])
+            pick = _pick_subtitle(subs)
+            if pick:
                 break
+            if i < attempts - 1:
+                time.sleep(0.4)
+        if not pick:
+            if subs:
+                print(f'[WARN] 字幕疑似风控伪造/无可用 URL，已重试 {attempts} 次')
+            return {'subtitles': [], 'text': '该视频没有字幕'}
+        # 3. 下载字幕正文
         sub_url = _fix_url(pick['subtitle_url'])
         sub_resp = requests.get(sub_url, timeout=15)
         sub_data = sub_resp.json()
