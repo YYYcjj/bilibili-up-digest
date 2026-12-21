@@ -379,26 +379,6 @@ def summarize_video(vid):
     return {'topic': title, 'summary': clean[:300], 'category': vid.get('tname', '') or '未知',
             'recommendation': '可选'}
 
-def generate_text_version(vid):
-    """视频没有官方字幕时，用 LLM 根据标题/简介生成文字版（非原字幕）"""
-    title = vid.get('title', '') or ''
-    desc = (vid.get('desc', '') or '').strip()
-    dur = int(vid.get('duration') or 0)
-    mins = max(1, int(round(dur / 60.0))) if dur else 5
-    target = min(600, max(200, mins * 40))
-    prompt = (f'这个B站视频没有字幕。请根据标题和简介，写一段约 {target} 字的「视频内容文字版」，帮助读者快速了解视频讲了什么。\n\n'
-              f'标题：{title}\n'
-              f'分区：{vid.get("tname", "")}\n'
-              f'时长：约 {mins} 分钟\n'
-              f'简介：{desc[:400] or "（无）"}\n\n'
-              '要求：\n'
-              '1. 用自然口语，分 3-5 段，可带小标题；\n'
-              '2. 根据标题简介合理推断，不要编造具体数据或引用；\n'
-              '3. 第一行写「（AI 生成文字版：该视频无官方字幕，以下内容根据标题与简介生成）」；\n'
-              '4. 直接输出正文，不要额外解释。')
-    txt = _llm_chat(prompt, max_tokens=900, temperature=0.5, timeout=40)
-    return txt or ''
-
 # ── 字幕获取 ────────────────────────────────────────
 def _pick_subtitle(subs):
     """从字幕列表中选一条可用的；过滤风控伪造的单条 ai-* 字幕"""
@@ -708,43 +688,32 @@ def handle_api(path, query):
             vid = info['data']
             cid = vid['cid']
             up_mid = vid.get('owner', {}).get('mid', 0)
-            # 1) B站AI字幕
-            bili_ai = _get_bilibili_ai(bvid, cid, up_mid)
-            if bili_ai and bili_ai['has_subtitle']:
-                res = {
-                    'source': 'bilibili_ai',
-                    'text': bili_ai['subtitle_text'],
-                    'insufficient': False,
-                    'subtitles': [{'lan': 'zh', 'lan_doc': 'AI字幕'}],
-                }
-                _cache_set(ck, res)
-                return 200, res
-            # 2) CC字幕
-            result = get_subtitle(bvid, cid)
-            if result.get('subtitles') and result.get('text'):
-                _cache_set(ck, result)
-                return 200, result
-            # 3) 都没有 → LLM 生成「AI 文字版」（不缓存，便于登录后恢复真字幕）
-            ai_text = generate_text_version(vid)
-            if ai_text:
-                res = {
-                    'source': 'llm',
-                    'text': ai_text,
-                    'insufficient': False,
-                    'subtitles': [{'lan': 'zh', 'lan_doc': 'AI 文字版'}],
-                }
-                return 200, res
-            # 4) 连 LLM 都没有 → 返回简介作为最低限度参考
-            desc = (vid.get('desc', '') or '').strip()
-            if desc:
-                res = {
-                    'source': 'desc',
-                    'text': '该视频没有官方字幕（CC/AI 字幕均无），也没有生成 AI 文字版。\n\n—— 视频简介 ——\n' + desc,
-                    'insufficient': False,
-                    'subtitles': [{'lan': 'zh', 'lan_doc': '视频简介'}],
-                }
-                return 200, res
-            return 200, {'text': '', 'insufficient': True, 'subtitles': [], 'source': 'none'}
+            # 1) B站AI字幕 / 2) CC字幕（风控可能瞬时抖，外层最多试 2 轮）
+            for attempt in range(2):
+                bili_ai = _get_bilibili_ai(bvid, cid, up_mid)
+                if bili_ai and bili_ai['has_subtitle']:
+                    res = {
+                        'source': 'bilibili_ai',
+                        'text': bili_ai['subtitle_text'],
+                        'insufficient': False,
+                        'subtitles': [{'lan': 'zh', 'lan_doc': 'AI字幕'}],
+                    }
+                    _cache_set(ck, res)
+                    return 200, res
+                result = get_subtitle(bvid, cid)
+                if result.get('subtitles') and result.get('text'):
+                    _cache_set(ck, result)
+                    return 200, result
+                if attempt == 0:
+                    time.sleep(0.5)
+            # 3) 没有官方字幕 → 如实提示（绝不用 LLM 编造「文字版」冒充字幕）
+            if not _login_info:
+                hint = '当前未登录，字幕需要登录后才能获取（B站 AI 字幕 / CC 字幕都需要登录态）。请点下方按钮去扫码登录，然后重新打开这个视频。'
+                return 200, {'source': 'none', 'text': '', 'insufficient': True, 'subtitles': [], 'login': False, 'hint': hint}
+            return 200, {
+                'source': 'none', 'text': '', 'insufficient': True, 'subtitles': [], 'login': True,
+                'hint': '该视频没有官方字幕：B站未生成 AI 字幕，UP 主也未上传 CC 字幕。',
+            }
         except Exception as e:
             return 200, {'text': '', 'insufficient': True, 'subtitles': [], 'error': str(e)}
 
@@ -1197,7 +1166,9 @@ if(d.text&&d.text.length>20){
 _subText=d.text;_subSource=d.source||'';
 _subHtml=buildSub(d.text,d.source);
 }else{
-_subHtml='<div class="empty"><div class="ico">📜</div><div class="t">暂无字幕</div><div class="s">'+he(d.text||'该视频没有可用的文字版')+'</div></div>';
+var hint=d.hint||d.text||'该视频没有可用的文字版';
+var btn=(d.login===false)?'<div style="margin-top:14px"><button class="tool-btn primary" onclick="location.href=\''+location.pathname+'\'">去首页扫码登录</button></div>':'';
+_subHtml='<div class="empty"><div class="ico">📜</div><div class="t">暂无字幕</div><div class="s" style="max-width:280px;margin:0 auto;line-height:1.6">'+he(hint)+'</div>'+btn+'</div>';
 }
 if(_tab==='sub')renderPanel();
 }catch(e){
@@ -1213,8 +1184,6 @@ var h='<div class="sub-tools">'+
 '<button class="tool-btn primary" onclick="exportSub()" style="margin-left:auto">⬇️ TXT</button>'+
 '<button class="tool-btn blue" onclick="exportMd()">⬇️ MD</button>'+
 '</div>';
-if(source==='llm')h+='<div class="src-note">该视频没有官方字幕（CC / AI 字幕均无），以下内容由 AI 根据标题与简介生成，非视频原文字幕。</div>';
-else if(source==='desc')h+='<div class="src-note">该视频没有官方字幕，以下为视频简介原文。</div>';
 var lines=text.split('\n');
 var body='';
 if(source==='bilibili_ai'){
