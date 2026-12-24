@@ -727,6 +727,7 @@ HTML = r'''<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#fb7299">
+<meta name="referrer" content="no-referrer">
 <title>B站UP主视频速览</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -918,6 +919,8 @@ renderPage('home');
 function fmt(n){if(n>=1e4)return(n/1e4).toFixed(1)+'万';return n.toLocaleString()}
 function ts(d){return new Date(d*1000).toLocaleDateString('zh-CN')}
 function he(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function noFace(){var s='<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="#e9eaec"/><text x="48" y="62" font-size="46" text-anchor="middle" fill="#c0c4cc">🙂</text></svg>';return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(s)}
+function noCover(){var s='<svg xmlns="http://www.w3.org/2000/svg" width="272" height="172"><rect width="272" height="172" fill="#e9eaec"/><text x="136" y="92" font-size="30" text-anchor="middle" fill="#c0c4cc">🎬</text></svg>';return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(s)}
 function fmtTs(s){if(!s||s<0)return'';var m=Math.floor(s/60);var sec=Math.floor(s%60);return m+':'+String(sec).padStart(2,'0')}
 function encT(t){return encodeURIComponent(t||'').replace(/'/g,'%27')}
 function toast(msg){var t=document.getElementById('toast');if(!t){t=document.createElement('div');t.id='toast';t.className='toast';document.body.appendChild(t)}t.textContent=msg;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(function(){t.classList.remove('show')},1800)}
@@ -926,7 +929,7 @@ async function checkLogin(){
 try{var r=await fetch('/api/login/info');var d=await r.json();
 if(d.logged_in){LOGINED=true;LUID=d.user.uid;
 var lb=document.getElementById('loginBar');
-if(lb)lb.innerHTML='<div class="h-user"><img src="'+he(d.user.face)+'" onerror="this.style.visibility=\'hidden\'"><span>'+he(d.user.uname)+'</span><b onclick="logout()">✕</b></div>';
+if(lb)lb.innerHTML='<div class="h-user"><img src="'+he(d.user.face)+'" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src=noFace()"><span>'+he(d.user.uname)+'</span><b onclick="logout()">✕</b></div>';
 loadFollowings()}
 }catch(e){}}
 async function showLogin(){
@@ -985,7 +988,7 @@ var rs=d.results.slice(0,20);
 var h='<div class="sr-head">找到 '+d.results.length+' 位 UP 主，点击查看视频</div>';
 rs.forEach(function(u){
 h+='<div class="sr-item" onclick="navUP('+u.mid+')">'+
-'<img src="'+he(u.face)+'" loading="lazy" onerror="this.style.visibility=\'hidden\'">'+
+'<img src="'+he(u.face)+'" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src=noFace()">'+
 '<div class="sr-info"><div class="sr-name">'+he(u.uname)+'</div>'+
 '<div class="sr-sign">'+he(u.sign||'这个人很神秘')+'</div>'+
 '<div class="sr-meta">'+fmt(u.fans)+' 粉丝 · '+fmt(u.videos)+' 个视频</div></div></div>';
@@ -1004,7 +1007,7 @@ if(kw)list=_follows.filter(function(u){return (u.uname||'').toLowerCase().indexO
 if(!list.length){fl.innerHTML='<div class="empty" style="grid-column:1/-1;padding:30px 0"><div class="t">没有匹配的 UP 主</div></div>';return}
 var h='';
 list.forEach(function(u){
-h+='<div class="follow-card" onclick="navUP('+u.mid+')"><img src="'+he(u.face)+'" loading="lazy" onerror="this.style.visibility=\'hidden\'"><div class="uname">'+he(u.uname)+'</div><div class="sign">'+he((u.sign||'').slice(0,18))+'</div></div>';
+h+='<div class="follow-card" onclick="navUP('+u.mid+')"><img src="'+he(u.face)+'" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src=noFace()"><div class="uname">'+he(u.uname)+'</div><div class="sign">'+he((u.sign||'').slice(0,18))+'</div></div>';
 });
 fl.innerHTML=h;
 }
@@ -1033,7 +1036,7 @@ var sr=await fetch('/api/search_up?name='+mid).then(function(r){return r.json()}
 var head=document.getElementById('upHead');if(!head)return;
 if(sr.results&&sr.results.length){
 var u=sr.results[0];var ht=document.querySelector('.h-title');if(ht)ht.textContent=u.uname;
-head.innerHTML='<div class="up-info"><img src="'+he(u.face)+'" onerror="this.style.visibility=\'hidden\'"><div style="min-width:0;flex:1"><div class="name">'+he(u.uname)+'</div><div class="sign">'+he((u.sign||'').slice(0,60)||'这个人很神秘，什么都没写')+'</div><div class="stat">'+fmt(u.fans)+' 粉丝 · '+fmt(vc)+' 个视频</div></div></div>';
+head.innerHTML='<div class="up-info"><img src="'+he(u.face)+'" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src=noFace()"><div style="min-width:0;flex:1"><div class="name">'+he(u.uname)+'</div><div class="sign">'+he((u.sign||'').slice(0,60)||'这个人很神秘，什么都没写')+'</div><div class="stat">'+fmt(u.fans)+' 粉丝 · '+fmt(vc)+' 个视频</div></div></div>';
 }else{var ht2=document.querySelector('.h-title');if(ht2)ht2.textContent='UP 主 (MID:'+mid+')'}
 }catch(e){var ht3=document.querySelector('.h-title');if(ht3)ht3.textContent='UP 主 (MID:'+mid+')'}
 }catch(e){var ht4=document.querySelector('.h-title');if(ht4)ht4.textContent='UP 主 (MID:'+mid+')'}
@@ -1060,7 +1063,7 @@ var sb='<div class="scores">'+
 '<span class="sc'+(sc.horizon>=7?' hi':'')+'">视 '+((sc.horizon||0).toFixed(1))+'</span>'+
 '<span class="sc ov">综合 '+((sc.overall||0).toFixed(1))+'</span></div>';
 c+='<div class="card" onclick="window.open(location.pathname+\'?bvid='+v.bvid+'&title='+encT(v.title)+'\',\'_blank\')">'+
-'<div class="card-inner"><div class="thumb"><img src="'+he(v.pic)+'" loading="lazy" onerror="this.style.display=\'none\'"><span class="dur">'+he(v.length)+'</span></div>'+
+'<div class="card-inner"><div class="thumb"><img src="'+he(v.pic)+'" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src=noCover()"><span class="dur">'+he(v.length)+'</span></div>'+
 '<div class="info"><div class="title">'+he(v.title)+'</div>'+
 '<div class="meta"><span>📅 '+ts(v.created)+'</span><span>👁 '+fmt(v.play)+'</span><span>💬 '+fmt(v.comment)+'</span></div>'+sb+'</div></div></div>';
 });
@@ -1332,6 +1335,7 @@ class Handler(BaseHTTPRequestHandler):
 
         self.send_response(200)
         self.send_header('Content-Type','text/html; charset=utf-8')
+        self.send_header('Referrer-Policy','no-referrer')
         self.end_headers()
         self.wfile.write(HTML.encode())
 
