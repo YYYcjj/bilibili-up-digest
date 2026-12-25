@@ -786,12 +786,48 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans G
 .up-info .sign{font-size:12px;color:var(--t2);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .up-info .stat{font-size:11px;color:var(--t3);margin-top:4px}
 
-.toolbar{position:sticky;top:calc(58px + env(safe-area-inset-top));z-index:60;background:var(--bg);padding:8px 12px;display:flex;align-items:center;gap:8px}
+.up-tools{position:sticky;top:calc(58px + env(safe-area-inset-top));z-index:60;background:var(--bg);padding:8px 12px 6px;display:flex;flex-direction:column;gap:6px}
+.toolbar{display:flex;align-items:center;gap:8px}
+.viewbar{display:flex;align-items:center;gap:7px}
+.vlabel{font-size:11px;color:var(--t3);flex:0 0 auto}
+.vseg{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;min-width:0}
+.vseg::-webkit-scrollbar{display:none}
+.vbtn{flex:0 0 auto;background:var(--card);border:1px solid var(--line);color:var(--t2);padding:4px 11px;border-radius:8px;font-size:11.5px;cursor:pointer;transition:all .15s;white-space:nowrap}
+.vbtn:active{transform:scale(.96)}
+.vbtn.on{background:var(--pink-l);border-color:var(--pink);color:var(--pink-d);font-weight:600}
 .pills{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;min-width:0}
 .pills::-webkit-scrollbar{display:none}
 .pill{flex:0 0 auto;background:var(--card);border:1px solid var(--line);color:var(--t2);padding:6px 14px;border-radius:16px;font-size:12px;cursor:pointer;transition:all .15s}
 .pill.on{background:var(--pink);border-color:var(--pink);color:#fff;font-weight:500;box-shadow:0 2px 8px rgba(251,114,153,.28)}
 .count{margin-left:auto;font-size:12px;color:var(--t3);flex:0 0 auto}
+
+/* 紧凑排列 */
+.crow{background:var(--card);border-radius:11px;padding:8px 11px;margin-bottom:6px;box-shadow:var(--sh);cursor:pointer;transition:transform .12s}
+.crow:active{transform:scale(.99)}
+.crow-t{font-size:13px;font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:3px}
+.crow-m{font-size:10.5px;color:var(--t3);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.crow-m .sc{font-size:9.5px;padding:1px 5px;border-radius:4px;background:#f4f5f6;color:var(--t2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.crow-m .sc.hi{background:var(--green-l);color:#1e8e35;font-weight:500}
+.crow-m .sc.ov{background:var(--pink-l);color:var(--pink-d);font-weight:600}
+
+/* 网格排列 */
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.gcard{background:var(--card);border-radius:12px;overflow:hidden;box-shadow:var(--sh);cursor:pointer;transition:transform .12s;display:flex;flex-direction:column}
+.gcard:active{transform:scale(.98)}
+.gthumb{position:relative;width:100%;aspect-ratio:16/10;background:var(--bg);overflow:hidden}
+.gthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.gthumb .dur{position:absolute;right:4px;bottom:4px;background:rgba(0,0,0,.7);color:#fff;font-size:10px;padding:1px 5px;border-radius:4px;font-variant-numeric:tabular-nums}
+.gbody{padding:8px 9px 9px;display:flex;flex-direction:column;flex:1}
+.gtitle{font-size:12.5px;font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-bottom:5px}
+.gmeta{font-size:10.5px;color:var(--t3);display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.gscores{display:flex;gap:4px;margin-top:auto}
+.gscores .sc{font-size:9.5px;padding:1px 6px;border-radius:5px;background:#f4f5f6;color:var(--t2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.gscores .sc.hi{background:var(--green-l);color:#1e8e35;font-weight:500}
+
+/* 按月分组 */
+.mgroup{margin-bottom:4px}
+.mhead{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--t2);padding:10px 2px 7px}
+.mhead span{font-size:10.5px;color:var(--t3);font-weight:400}
 
 .content{padding:0 12px calc(24px + env(safe-area-inset-bottom))}
 .card{background:var(--card);border-radius:var(--r);margin-bottom:10px;overflow:hidden;box-shadow:var(--sh);cursor:pointer;transition:transform .12s}
@@ -895,12 +931,13 @@ a.ts:active{opacity:.55}
 </head>
 <body>
 <script>
-var _mid,_page=1,_total,_all=[],PS=30,_sort='newest';
+var _mid,_page=1,_total,_all=[],PS=30,_sort='newest',_view='card';
 var POLL=null,LOGINED=false,LUID=null;
 var _subText='',_subTitle='',_subSource='';
 var _curVid='',_tab='sum',_sumHtml='',_subHtml='',_sumData=null,_loaded={};
 var _subFs=14;
 try{var _sf=parseInt(localStorage.getItem('subfs'),10);if(_sf>=12&&_sf<=22)_subFs=_sf}catch(e){}
+try{var _vw=localStorage.getItem('upview');if(_vw==='card'||_vw==='compact'||_vw==='grid'||_vw==='month')_view=_vw}catch(e){}
 
 (function(){
 var _origFetch=window.fetch;
@@ -1015,13 +1052,19 @@ fl.innerHTML=h;
 function renderUPPage(mid){
 if(!mid||mid==='undefined'){document.body.innerHTML='<div class="header"><a class="h-btn" href="'+location.pathname+'">←</a><span class="h-title">出错了</span></div><div class="error">无效的 UP 主 ID</div>';return}
 _mid=mid;_page=1;_all=[];_sort='newest';
+var vv=_view||'card';
+function vbtn(k,label){return '<button class="vbtn'+(vv===k?' on':'')+'" data-v="'+k+'" onclick="setView(\''+k+'\')">'+label+'</button>'}
 document.body.innerHTML='<div class="header"><a class="h-btn" href="'+location.pathname+'">←</a><span class="h-title">加载中…</span></div>'+
 '<div id="upHead"></div>'+
-'<div class="toolbar"><div class="pills">'+
+'<div class="up-tools">'+
+'<div class="toolbar"><div class="pills" id="sortPills">'+
 '<button class="pill on" data-k="newest" onclick="sortV(\'newest\',this)">最新发布</button>'+
 '<button class="pill" data-k="hot" onclick="sortV(\'hot\',this)">最多播放</button>'+
 '<button class="pill" data-k="comment" onclick="sortV(\'comment\',this)">最多评论</button>'+
 '</div><span class="count" id="vcount"></span></div>'+
+'<div class="viewbar"><span class="vlabel">排列</span><div class="vseg" id="viewSeg">'+
+vbtn('card','卡片')+vbtn('compact','紧凑')+vbtn('grid','网格')+vbtn('month','按月')+
+'</div></div></div>'+
 '<div class="content" id="uplist"><div class="loading"><div class="spinner"></div>加载视频…</div></div>';
 loadUPInfo(mid);
 loadUPVideos(mid,1);
@@ -1054,20 +1097,80 @@ renderCards(_all);
 renderPager();
 }catch(e){var el=document.getElementById('uplist');if(el)el.innerHTML='<div class="error">加载失败<small>'+he(e.message)+'</small></div>'}
 }
-function renderCards(vids){
-var c='';vids.forEach(function(v){
-var sc=v.scores||{};
-var sb='<div class="scores">'+
+function vOpen(v){return "window.open(location.pathname+'?bvid="+v.bvid+"&title="+encT(v.title)+"','_blank')"}
+function scoreBadges(sc){return '<div class="scores">'+
 '<span class="sc'+(sc.learning>=7?' hi':'')+'">学 '+((sc.learning||0).toFixed(1))+'</span>'+
 '<span class="sc'+(sc.knowledge>=7?' hi':'')+'">知 '+((sc.knowledge||0).toFixed(1))+'</span>'+
 '<span class="sc'+(sc.horizon>=7?' hi':'')+'">视 '+((sc.horizon||0).toFixed(1))+'</span>'+
-'<span class="sc ov">综合 '+((sc.overall||0).toFixed(1))+'</span></div>';
-c+='<div class="card" onclick="window.open(location.pathname+\'?bvid='+v.bvid+'&title='+encT(v.title)+'\',\'_blank\')">'+
+'<span class="sc ov">综合 '+((sc.overall||0).toFixed(1))+'</span></div>'}
+function bySort(o){if(o==='hot')return function(a,b){return(b.play||0)-(a.play||0)};if(o==='comment')return function(a,b){return(b.comment||0)-(a.comment||0)};return function(a,b){return(b.created||0)-(a.created||0)}}
+function cardRows(vids){
+var c='';
+vids.forEach(function(v){
+c+='<div class="card" onclick="'+vOpen(v)+'">'+
 '<div class="card-inner"><div class="thumb"><img src="'+he(v.pic)+'" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src=noCover()"><span class="dur">'+he(v.length)+'</span></div>'+
 '<div class="info"><div class="title">'+he(v.title)+'</div>'+
-'<div class="meta"><span>📅 '+ts(v.created)+'</span><span>👁 '+fmt(v.play)+'</span><span>💬 '+fmt(v.comment)+'</span></div>'+sb+'</div></div></div>';
+'<div class="meta"><span>📅 '+ts(v.created)+'</span><span>👁 '+fmt(v.play)+'</span><span>💬 '+fmt(v.comment)+'</span></div>'+scoreBadges(v.scores||{})+'</div></div></div>';
 });
-var vl=document.getElementById('vlist');if(vl)vl.innerHTML=c||'<div class="empty"><div class="ico">📭</div><div class="t">暂无视频</div></div>';
+return c;
+}
+function compactRows(vids){
+var c='';
+vids.forEach(function(v){
+var sc=v.scores||{};
+c+='<div class="crow" onclick="'+vOpen(v)+'">'+
+'<div class="crow-t">'+he(v.title)+'</div>'+
+'<div class="crow-m"><span>📅 '+ts(v.created)+'</span><span>👁 '+fmt(v.play)+'</span><span>💬 '+fmt(v.comment)+'</span>'+
+'<span class="sc'+(sc.learning>=7?' hi':'')+'">学 '+((sc.learning||0).toFixed(1))+'</span>'+
+'<span class="sc'+(sc.knowledge>=7?' hi':'')+'">知 '+((sc.knowledge||0).toFixed(1))+'</span>'+
+'<span class="sc'+(sc.horizon>=7?' hi':'')+'">视 '+((sc.horizon||0).toFixed(1))+'</span>'+
+'<span class="sc ov">综合 '+((sc.overall||0).toFixed(1))+'</span>'+
+'</div></div>';
+});
+return c;
+}
+function gridCards(vids){
+var c='';
+vids.forEach(function(v){
+var sc=v.scores||{};
+c+='<div class="gcard" onclick="'+vOpen(v)+'">'+
+'<div class="gthumb"><img src="'+he(v.pic)+'" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src=noCover()"><span class="dur">'+he(v.length)+'</span></div>'+
+'<div class="gbody"><div class="gtitle">'+he(v.title)+'</div>'+
+'<div class="gmeta"><span>👁 '+fmt(v.play)+'</span><span>💬 '+fmt(v.comment)+'</span></div>'+
+'<div class="gscores"><span class="sc'+(sc.overall>=7?' hi':'')+'">综合 '+((sc.overall||0).toFixed(1))+'</span></div>'+
+'</div></div>';
+});
+return c;
+}
+function monthGroups(vids){
+var map={},order=[];
+vids.forEach(function(v){
+var d=new Date((v.created||0)*1000);var k=d.getFullYear()*100+(d.getMonth()+1);
+if(!map[k]){map[k]=[];order.push(k)}
+map[k].push(v);
+});
+order.sort(function(a,b){return b-a});
+var h='';
+order.forEach(function(k){
+var arr=map[k];arr.sort(bySort(_sort));
+h+='<div class="mgroup"><div class="mhead">'+Math.floor(k/100)+'年'+(k%100)+'月<span>'+arr.length+' 个</span></div>'+compactRows(arr)+'</div>';
+});
+return h;
+}
+function renderCards(vids){
+var vl=document.getElementById('vlist');if(!vl)return;
+if(!vids||!vids.length){vl.className='';vl.innerHTML='<div class="empty"><div class="ico">📭</div><div class="t">暂无视频</div></div>';return}
+var m=_view||'card';
+if(m==='compact'){vl.className='';vl.innerHTML=compactRows(vids)}
+else if(m==='grid'){vl.className='vgrid';vl.innerHTML=gridCards(vids)}
+else if(m==='month'){vl.className='';vl.innerHTML=monthGroups(vids)}
+else{vl.className='';vl.innerHTML=cardRows(vids)}
+}
+function setView(v){
+_view=v;try{localStorage.setItem('upview',v)}catch(e){}
+var bs=document.querySelectorAll('#viewSeg .vbtn');
+for(var i=0;i<bs.length;i++)bs[i].classList.toggle('on',bs[i].getAttribute('data-v')===v);
+renderCards(_all);
 }
 function renderPager(){
 var t=Math.ceil(_total/PS);if(t<=1)return;
@@ -1084,19 +1187,15 @@ p.innerHTML=h;lst.appendChild(p);
 function goPage(p){
 if(!_mid)return;
 _sort='newest';
-var ps=document.querySelectorAll('.pill');
+var ps=document.querySelectorAll('#sortPills .pill');
 for(var i=0;i<ps.length;i++){ps[i].classList.toggle('on',ps[i].getAttribute('data-k')==='newest')}
 loadUPVideos(_mid,p);
 window.scrollTo({top:0,behavior:'smooth'});
 }
 function sortV(order,btn){
 _sort=order;
-if(btn){var ps=document.querySelectorAll('.pill');for(var i=0;i<ps.length;i++)ps[i].classList.remove('on');btn.classList.add('on')}
-var v=[].concat(_all);
-if(order==='hot')v.sort(function(a,b){return(b.play||0)-(a.play||0)});
-else if(order==='comment')v.sort(function(a,b){return(b.comment||0)-(a.comment||0)});
-else v.sort(function(a,b){return(b.created||0)-(a.created||0)});
-_all=v;renderCards(v);
+if(btn){var ps=document.querySelectorAll('#sortPills .pill');for(var i=0;i<ps.length;i++)ps[i].classList.remove('on');btn.classList.add('on')}
+var v=[].concat(_all);v.sort(bySort(order));_all=v;renderCards(v);
 }
 
 function renderVideoPage(bvid,title){
