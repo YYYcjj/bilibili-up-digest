@@ -931,13 +931,14 @@ a.ts:active{opacity:.55}
 </head>
 <body>
 <script>
-var _mid,_page=1,_total,_all=[],PS=30,_sort='newest',_view='card';
+var _mid,_page=1,_total,_all=[],PS=30,_sort='newest',_view='card',_up=null;
 var POLL=null,LOGINED=false,LUID=null;
 var _subText='',_subTitle='',_subSource='';
 var _curVid='',_tab='sum',_sumHtml='',_subHtml='',_sumData=null,_loaded={};
 var _subFs=14;
 try{var _sf=parseInt(localStorage.getItem('subfs'),10);if(_sf>=12&&_sf<=22)_subFs=_sf}catch(e){}
 try{var _vw=localStorage.getItem('upview');if(_vw==='card'||_vw==='compact'||_vw==='grid'||_vw==='month')_view=_vw}catch(e){}
+try{var _us=localStorage.getItem('upsort');if(_us==='newest'||_us==='hot'||_us==='comment')_sort=_us}catch(e){}
 
 (function(){
 var _origFetch=window.fetch;
@@ -1051,16 +1052,15 @@ fl.innerHTML=h;
 
 function renderUPPage(mid){
 if(!mid||mid==='undefined'){document.body.innerHTML='<div class="header"><a class="h-btn" href="'+location.pathname+'">←</a><span class="h-title">出错了</span></div><div class="error">无效的 UP 主 ID</div>';return}
-_mid=mid;_page=1;_all=[];_sort='newest';
-var vv=_view||'card';
+_mid=mid;_page=1;_all=[];_up=null;
+var vv=_view||'card';var ss=_sort||'newest';
 function vbtn(k,label){return '<button class="vbtn'+(vv===k?' on':'')+'" data-v="'+k+'" onclick="setView(\''+k+'\')">'+label+'</button>'}
+function sbtn(k,label){return '<button class="pill'+(ss===k?' on':'')+'" data-k="'+k+'" onclick="sortV(\''+k+'\',this)">'+label+'</button>'}
 document.body.innerHTML='<div class="header"><a class="h-btn" href="'+location.pathname+'">←</a><span class="h-title">加载中…</span></div>'+
 '<div id="upHead"></div>'+
 '<div class="up-tools">'+
 '<div class="toolbar"><div class="pills" id="sortPills">'+
-'<button class="pill on" data-k="newest" onclick="sortV(\'newest\',this)">最新发布</button>'+
-'<button class="pill" data-k="hot" onclick="sortV(\'hot\',this)">最多播放</button>'+
-'<button class="pill" data-k="comment" onclick="sortV(\'comment\',this)">最多评论</button>'+
+sbtn('newest','最新发布')+sbtn('hot','最多播放')+sbtn('comment','最多评论')+
 '</div><span class="count" id="vcount"></span></div>'+
 '<div class="viewbar"><span class="vlabel">排列</span><div class="vseg" id="viewSeg">'+
 vbtn('card','卡片')+vbtn('compact','紧凑')+vbtn('grid','网格')+vbtn('month','按月')+
@@ -1072,25 +1072,28 @@ loadUPVideos(mid,1);
 async function loadUPInfo(mid){
 if(!mid)return;
 try{
-var d=await fetch('/api/all_videos?mid='+mid+'&page=1&ps=1').then(function(r){return r.json()});
-var vc=d.count||0;
-try{
 var sr=await fetch('/api/search_up?name='+mid).then(function(r){return r.json()});
 var head=document.getElementById('upHead');if(!head)return;
 if(sr.results&&sr.results.length){
-var u=sr.results[0];var ht=document.querySelector('.h-title');if(ht)ht.textContent=u.uname;
-head.innerHTML='<div class="up-info"><img src="'+he(u.face)+'" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src=noFace()"><div style="min-width:0;flex:1"><div class="name">'+he(u.uname)+'</div><div class="sign">'+he((u.sign||'').slice(0,60)||'这个人很神秘，什么都没写')+'</div><div class="stat">'+fmt(u.fans)+' 粉丝 · '+fmt(vc)+' 个视频</div></div></div>';
+var u=sr.results[0];_up=u;var ht=document.querySelector('.h-title');if(ht)ht.textContent=u.uname;
+head.innerHTML='<div class="up-info"><img src="'+he(u.face)+'" referrerpolicy="no-referrer" onerror="this.onerror=null;this.src=noFace()"><div style="min-width:0;flex:1"><div class="name">'+he(u.uname)+'</div><div class="sign">'+he((u.sign||'').slice(0,60)||'这个人很神秘，什么都没写')+'</div><div class="stat" id="upStat">'+fmt(u.fans)+' 粉丝 · '+fmt((_total!=null?_total:(u.videos||0)))+' 个视频</div></div></div>';
+updateUpStat();
 }else{var ht2=document.querySelector('.h-title');if(ht2)ht2.textContent='UP 主 (MID:'+mid+')'}
 }catch(e){var ht3=document.querySelector('.h-title');if(ht3)ht3.textContent='UP 主 (MID:'+mid+')'}
-}catch(e){var ht4=document.querySelector('.h-title');if(ht4)ht4.textContent='UP 主 (MID:'+mid+')'}
 }
+function updateUpStat(){var s=document.getElementById('upStat');if(!s||!_up)return;s.textContent=fmt(_up.fans)+' 粉丝 · '+fmt(_total!=null?_total:(_up.videos||0))+' 个视频'}
 async function loadUPVideos(mid,page){
 if(!mid||mid==='undefined'){var el=document.getElementById('uplist');if(el)el.innerHTML='<div class="error">无效的 UP 主 ID</div>';return}
+var ord=_sort==='hot'?'click':'pubdate';
+var lst0=document.getElementById('uplist');
+if(lst0&&lst0.querySelector('#vlist'))lst0.innerHTML='<div class="loading"><div class="spinner"></div>加载视频…</div>';
 try{
-var d=await fetch('/api/all_videos?mid='+mid+'&page='+page+'&ps='+PS).then(function(r){return r.json()});
+var d=await fetch('/api/all_videos?mid='+mid+'&page='+page+'&ps='+PS+'&order='+ord).then(function(r){return r.json()});
 if(!d.videos){throw new Error(d.error||'返回数据为空')}
 _page=page;_total=d.count||0;_all=d.videos;
+if(_sort==='comment')_all.sort(bySort('comment'));
 var vcEl=document.getElementById('vcount');if(vcEl)vcEl.textContent='共 '+_total+' 个';
+updateUpStat();
 var lst=document.getElementById('uplist');if(!lst)return;
 lst.innerHTML='<div id="vlist"></div>';
 renderCards(_all);
@@ -1186,16 +1189,15 @@ p.innerHTML=h;lst.appendChild(p);
 }
 function goPage(p){
 if(!_mid)return;
-_sort='newest';
-var ps=document.querySelectorAll('#sortPills .pill');
-for(var i=0;i<ps.length;i++){ps[i].classList.toggle('on',ps[i].getAttribute('data-k')==='newest')}
 loadUPVideos(_mid,p);
 window.scrollTo({top:0,behavior:'smooth'});
 }
 function sortV(order,btn){
-_sort=order;
+_sort=order;try{localStorage.setItem('upsort',order)}catch(e){}
 if(btn){var ps=document.querySelectorAll('#sortPills .pill');for(var i=0;i<ps.length;i++)ps[i].classList.remove('on');btn.classList.add('on')}
-var v=[].concat(_all);v.sort(bySort(order));_all=v;renderCards(v);
+if(order==='comment'){var v=[].concat(_all);v.sort(bySort('comment'));_all=v;renderCards(_all);return}
+loadUPVideos(_mid,1);
+window.scrollTo({top:0,behavior:'smooth'});
 }
 
 function renderVideoPage(bvid,title){
